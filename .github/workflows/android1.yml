@@ -1,0 +1,163 @@
+
+name: Android CI (no gradlew)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-debug:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Checkout source
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2) Set up JDK 17
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 3) Install Android SDK (cmdline-tools, platform-tools, platform, build-tools)
+      - name: Install Android SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget unzip
+          ANDROID_HOME="$HOME/android-sdk"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O cmdline-tools.zip
+          unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+
+      # 4) Install system Gradle
+      - name: Install Gradle
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gradle
+          gradle --version
+
+      # 5) Cache Gradle (speeds up subsequent builds)
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # 6) Build the debug APK with system Gradle
+      - name: Assemble debug APK
+        run: gradle assembleDebug
+
+      # 7) Upload APK artifact
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiaryFlipbook2026-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+  # Optional: Signed Release build using a keystore stored in GitHub Secrets
+  build-release:
+    name: Build Signed Release APK
+    runs-on: ubuntu-latest
+    if: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' && secrets.SIGNING_STORE_PASSWORD != '' && secrets.SIGNING_KEY_ALIAS != '' && secrets.SIGNING_KEY_PASSWORD != '' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget unzip
+          ANDROID_HOME="$HOME/android-sdk"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O cmdline-tools.zip
+          unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+
+      - name: Install Gradle
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gradle
+          gradle --version
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # Prepare keystore from secret
+      - name: Prepare keystore
+        run: echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 -d > app/my-release-key.jks
+
+      # Create signing.properties used by Gradle build
+      - name: Create signing.properties
+        run: |
+          cat > signing.properties <<'EOF'
+          storeFile=app/my-release-key.jks
+          storePassword=${{ secrets.SIGNING_STORE_PASSWORD }}
+          keyAlias=${{ secrets.SIGNING_KEY_ALIAS }}
+          keyPassword=${{ secrets.SIGNING_KEY_PASSWORD }}
+          EOF
+
+      # Inject signing configs if your app/build.gradle doesn't have them yet
+      - name: Patch app/build.gradle for release signing
+        run: |
+          FILE=app/build.gradle
+          if ! grep -q "signingConfigs" "$FILE"; then
+            awk '
+              /android *{/ && !p { print $0
+                print "    signingConfigs {"
+                print "        release {"
+                print "            def props = new Properties()"
+                print "            file(\"signing.properties\").withInputStream { stream -> props.load(stream) }"
+                print "            storeFile file(props.getProperty(\"storeFile\"))"
+                print "            storePassword props.getProperty(\"storePassword\")"
+                print "            keyAlias props.getProperty(\"keyAlias\")"
+                print "            keyPassword props.getProperty(\"keyPassword\")"
+                print "        }"
+                print "    }"; p=1; next }
+              /buildTypes *{/ && !q { print $0
+                print "        release {"
+                print "            minifyEnabled false"
+                print "            proguardFiles getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\""
+                print "            signingConfig signingConfigs.release"
+                print "        }"; q=1; next }
+              { print $0 }
+            ' "$FILE" > tmp && mv tmp "$FILE"
+          fi
+
+      - name: Assemble release APK
+        run: gradle assembleRelease
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiaryFlipbook2026-release.apk
+          path: app/build/outputs/apk/release/app-release.apk
