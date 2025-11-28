@@ -1,0 +1,13 @@
+
+<resources>
+    <style name="Theme.DiaryFlipbook" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/colorPrimary</item>
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorOnPrimary">@color/colorOnPrimary</item>
+    </style>
+    <style name="Theme.DiaryFlipbook.SIMMC" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/simmcAccent</item>
+        <item name="colorPrimary">@color/simmcAccent</item>
+        <item name="colorOnPrimary">@color/colorOnPrimary</item>
+    </style>
+</resources>
